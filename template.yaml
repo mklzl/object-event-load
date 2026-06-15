@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Submit Apache Doris S3 Load jobs from S3 ObjectCreated events.
+
+Parameters:
+  SecretId:
+    Type: String
+    Description: Secrets Manager secret name containing Doris and S3 Load config.
+  ParametersAndSecretsLayerArn:
+    Type: String
+    Description: Region-specific AWS Parameters and Secrets Lambda Extension layer ARN.
+  KeyPrefix:
+    Type: String
+    Default: ''
+    Description: Optional S3 key prefix filter enforced by Lambda.
+  KeySuffix:
+    Type: String
+    Default: ''
+    Description: Optional S3 key suffix filter enforced by Lambda.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+    Timeout: 60
+    MemorySize: 256
+    Tracing: Active
+    Environment:
+      Variables:
+        SECRET_ID: !Ref SecretId
+        KEY_PREFIX: !Ref KeyPrefix
+        KEY_SUFFIX: !Ref KeySuffix
+        LABEL_PREFIX: s3load
+        LOAD_TASK_TABLE: !Ref LoadTaskTable
+        CHECK_INTERVAL_SECONDS: '300'
+        SECRETS_MANAGER_TTL: '300'
+        PARAMETERS_SECRETS_EXTENSION_CACHE_ENABLED: 'TRUE'
+
+Resources:
+  LoadTaskTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: label
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: next_check_at
+          AttributeType: N
+      KeySchema:
+        - AttributeName: label
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: StatusNextCheckIndex
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: next_check_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  S3ToDorisLoadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: submit_handler.handler
+      Description: Submit Doris S3 Load jobs for new S3 objects.
+      Layers:
+        - !Ref ParametersAndSecretsLayerArn
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+              Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SecretId}*'
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:PutItem
+              Resource: !GetAtt LoadTaskTable.Arn
+
+Outputs:
+  FunctionName:
+    Description: Lambda function name.
+    Value: !Ref S3ToDorisLoadFunction
+  FunctionArn:
+    Description: Lambda function ARN.
+    Value: !GetAtt S3ToDorisLoadFunction.Arn
+  LoadTaskTableName:
+    Description: DynamoDB table storing S3 Load task status.
+    Value: !Ref LoadTaskTable

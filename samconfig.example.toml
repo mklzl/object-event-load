@@ -1,0 +1,13 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "object-event-load"
+resolve_s3 = true
+s3_prefix = "object-event-load"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "SecretId=\"example/doris/object-event-load\" ParametersAndSecretsLayerArn=\"arn:aws:lambda:<region>:<aws-managed-account-id>:layer:AWS-Parameters-and-Secrets-Lambda-Extension:<version>\" KeyPrefix=\"logs/\" KeySuffix=\".csv\""
+image_repositories = []
+
+[default.global.parameters]
+region = "us-east-1"

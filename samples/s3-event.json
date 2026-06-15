@@ -1,0 +1,16 @@
+{
+  "Records": [
+    {
+      "eventName": "ObjectCreated:Put",
+      "s3": {
+        "bucket": {
+          "name": "my-log-bucket"
+        },
+        "object": {
+          "key": "logs/2026/06/08/app.csv",
+          "eTag": "0123456789abcdef"
+        }
+      }
+    }
+  ]
+}

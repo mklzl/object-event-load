@@ -1,0 +1,4 @@
+PyMySQL==1.1.1
+aliyun-python-sdk-core==2.16.0
+aliyun-python-sdk-kms==2.16.5
+tablestore==6.3.0

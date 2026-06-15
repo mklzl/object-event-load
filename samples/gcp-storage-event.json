@@ -1,0 +1,9 @@
+{
+  "type": "google.cloud.storage.object.v1.finalized",
+  "data": {
+    "bucket": "my-log-bucket",
+    "name": "logs/2026/06/08/app.csv",
+    "generation": "1717812345678901",
+    "metageneration": "1"
+  }
+}
