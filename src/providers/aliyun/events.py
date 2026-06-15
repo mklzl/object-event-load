@@ -64,7 +64,7 @@ def extract_object_key(oss: dict[str, Any]) -> str:
 def extract_object_identity(oss: dict[str, Any]) -> str:
     obj = oss.get("object")
     if isinstance(obj, dict):
-        value = obj.get("eTag") or obj.get("etag") or obj.get("versionId") or obj.get("size")
+        value = obj.get("versionId") or obj.get("sequencer") or obj.get("eTag") or obj.get("etag") or obj.get("size")
         return str(value) if value is not None else ""
-    value = oss.get("eTag") or oss.get("etag") or oss.get("versionId")
+    value = oss.get("versionId") or oss.get("sequencer") or oss.get("eTag") or oss.get("etag")
     return str(value) if value is not None else ""

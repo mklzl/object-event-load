@@ -13,6 +13,7 @@ import common
 import status_checker
 import submit_handler
 import task_store
+from providers.aws import events as aws_events
 from providers.aliyun import events as aliyun_events
 from providers.aliyun import task_store as aliyun_task_store
 from providers.gcp import events as gcp_events
@@ -96,6 +97,23 @@ class CommonTest(unittest.TestCase):
 
 
 class SubmitHandlerTest(unittest.TestCase):
+    def test_aws_event_parser_prefers_version_id_for_identity(self):
+        event = {
+            "Records": [
+                {
+                    "eventName": "ObjectCreated:Put",
+                    "s3": {
+                        "bucket": {"name": "bucket"},
+                        "object": {"key": "logs/a.csv", "eTag": "etag", "versionId": "version-1"},
+                    },
+                }
+            ]
+        }
+
+        parsed = aws_events.parse_object_created_events(event)
+
+        self.assertEqual(parsed[0].object_identity, "version-1")
+
     @patch.dict(os.environ, {"SECRET_ID": "test", "KEY_PREFIX": "logs/", "KEY_SUFFIX": ".csv"}, clear=True)
     @patch("submit_handler.load_app_config")
     @patch("submit_handler.record_submitted_task")
@@ -251,6 +269,23 @@ class TaskStoreTest(unittest.TestCase):
         self.assertIn("ADD #check_attempts :one", kwargs["UpdateExpression"])
         self.assertEqual(kwargs["ExpressionAttributeNames"]["#check_attempts"], "check_attempts")
 
+    def test_update_load_task_status_clears_stale_error_fields(self):
+        table = MagicMock()
+
+        with patch("task_store.get_load_task_table", return_value=table):
+            task_store.update_load_task_status(
+                label="s3load_abc",
+                status="FINISHED",
+                load_state="FINISHED",
+                last_error=None,
+                next_check_at=None,
+                tracking_url=None,
+            )
+
+        values = table.update_item.call_args.kwargs["ExpressionAttributeValues"]
+        self.assertEqual(values[":last_error"], "")
+        self.assertEqual(values[":tracking_url"], "")
+
 
 class AliyunProviderTest(unittest.TestCase):
     def test_parse_oss_object_created_event(self):
@@ -292,6 +327,23 @@ class AliyunProviderTest(unittest.TestCase):
         self.assertEqual(attrs["provider"], "aliyun")
         self.assertEqual(attrs["object_uri"], "s3://bucket/logs/a.csv")
         self.assertEqual(table.put_task_row.call_args.kwargs["increment_field"], "submit_attempts")
+
+    def test_aliyun_update_status_clears_stale_error_fields(self):
+        table = MagicMock()
+
+        with patch("providers.aliyun.task_store.get_load_task_table", return_value=table):
+            aliyun_task_store.update_load_task_status(
+                label="s3load_abc",
+                status="FINISHED",
+                load_state="FINISHED",
+                last_error=None,
+                next_check_at=None,
+                tracking_url=None,
+            )
+
+        _, attrs = table.put_task_row.call_args.args
+        self.assertEqual(attrs["last_error"], "")
+        self.assertEqual(attrs["tracking_url"], "")
 
 
 class GcpProviderTest(unittest.TestCase):
@@ -346,6 +398,23 @@ class GcpProviderTest(unittest.TestCase):
         self.assertEqual(attrs["provider"], "gcp")
         self.assertEqual(attrs["object_uri"], "s3://bucket/logs/a.csv")
         self.assertEqual(store.put_task_doc.call_args.kwargs["increment_field"], "submit_attempts")
+
+    def test_gcp_update_status_clears_stale_error_fields(self):
+        store = MagicMock()
+
+        with patch("providers.gcp.task_store.get_load_task_store", return_value=store):
+            gcp_task_store.update_load_task_status(
+                label="s3load_abc",
+                status="FINISHED",
+                load_state="FINISHED",
+                last_error=None,
+                next_check_at=None,
+                tracking_url=None,
+            )
+
+        _, attrs = store.put_task_doc.call_args.args
+        self.assertEqual(attrs["last_error"], "")
+        self.assertEqual(attrs["tracking_url"], "")
 
 
 def build_test_config() -> common.AppConfig:

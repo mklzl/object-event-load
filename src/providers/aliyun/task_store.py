@@ -98,13 +98,11 @@ def update_load_task_status(
         "updated_at": now_iso(),
         "checked_at": now_iso(),
         "next_check_at": next_check_at if next_check_at is not None else TERMINAL_NEXT_CHECK_AT,
+        "last_error": truncate(last_error or ""),
+        "tracking_url": truncate(tracking_url or "", max_len=2048),
     }
     if load_state is not None:
         attrs["load_state"] = load_state
-    if last_error is not None:
-        attrs["last_error"] = truncate(last_error)
-    if tracking_url is not None:
-        attrs["tracking_url"] = truncate(tracking_url, max_len=2048)
 
     put_task_row(table, label, attrs, increment_field="check_attempts")
 
@@ -138,6 +136,8 @@ class AliyunTableStore:
 
     def put_task_row(self, label: str, attrs: dict[str, Any], increment_field: str | None = None) -> None:
         existing = self.get_task_row(label)
+        if existing and "created_at" in attrs:
+            attrs.pop("created_at", None)
         if increment_field:
             attrs[increment_field] = int(existing.get(increment_field, 0)) + 1
         attrs = {key: value for key, value in attrs.items() if value is not None}

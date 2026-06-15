@@ -11,8 +11,8 @@ sys.path.insert(0, str(ROOT / "src"))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check Doris S3 Load task status from recorded task rows.")
     parser.add_argument("--provider", choices=("aws", "aliyun", "gcp"), default=os.environ.get("CLOUD_PROVIDER", "aws"))
-    parser.add_argument("--secret-id", help="Secrets Manager secret name.")
-    parser.add_argument("--task-table", help="Task table name. AWS uses DynamoDB; Aliyun uses Tablestore.")
+    parser.add_argument("--secret-id", help="Provider secret id or name.")
+    parser.add_argument("--task-table", help="Task table or collection name.")
     parser.add_argument("--batch-size", type=int, default=50, help="Maximum tasks to check in one run.")
     parser.add_argument(
         "--allow-boto3-secret-fallback",

@@ -92,6 +92,8 @@ Doris BE 负责从对象存储读取文件并写入目标表。
 │   │   └── gcp
 │   ├── common.py                    # AWS-compatible legacy entry
 │   ├── submit_handler.py            # AWS-compatible Lambda handler
+│   ├── aliyun_handler.py            # Alibaba Cloud FC handler wrapper
+│   ├── main.py                      # GCP Cloud Run functions handler wrapper
 │   ├── task_store.py                # AWS-compatible DynamoDB facade
 │   └── status_checker.py            # AWS-compatible status checker
 └── tests
@@ -187,20 +189,73 @@ S3 ObjectCreated -> Lambda -> Secrets Manager -> Doris Load -> DynamoDB
 submit_handler.handler
 ```
 
-部署入口：
+准备本地工具：
+
+```bash
+aws --version
+sam --version
+python3 --version
+```
+
+准备参数：
+
+```bash
+export AWS_REGION=us-east-1
+export STACK_NAME=object-event-load
+export SECRET_ID=prod/doris/object-event-load
+export S3_BUCKET=<your-s3-bucket>
+export S3_PREFIX=logs/
+export S3_SUFFIX=.csv
+export LOAD_TASK_TABLE=<sam-output-load-task-table>
+```
+
+准备 AWS 资源：
+
+1. 创建 S3 bucket，或使用已有 bucket。
+2. 创建一个供 Doris BE 读取 S3 的 IAM access key，权限限制到目标 bucket/prefix。
+3. 在 Secrets Manager 中创建 `SECRET_ID`，内容使用第 4 节的通用 secret JSON。
+4. 复制 AWS Parameters and Secrets Lambda Extension 的当前 region Layer ARN。
+5. 确保 Lambda 可以访问 Doris FE `9030`。
+
+部署 Lambda 和 DynamoDB：
+
+```bash
+cp samconfig.example.toml samconfig.toml
+```
+
+修改 `samconfig.toml` 中的：
+
+```text
+stack_name
+region
+SecretId
+ParametersAndSecretsLayerArn
+KeyPrefix
+KeySuffix
+```
+
+然后部署：
 
 ```bash
 sam build
 sam deploy --guided
 ```
 
-部署前复制并修改：
+从 SAM 输出中获取：
 
 ```bash
-cp samconfig.example.toml samconfig.toml
+aws cloudformation describe-stacks \
+  --region "$AWS_REGION" \
+  --stack-name "$STACK_NAME" \
+  --query 'Stacks[0].Outputs'
 ```
 
-`samconfig.toml` 已被 `.gitignore` 忽略，不要提交本地真实部署参数。
+给 S3 bucket 配置 ObjectCreated 事件，目标选择 SAM 部署出的 Lambda。事件过滤建议同时配置：
+
+```text
+prefix = logs/
+suffix = .csv
+```
 
 主要环境变量：
 
@@ -222,6 +277,15 @@ PARAMETERS_SECRETS_EXTENSION_*    # AWS Parameters and Secrets Lambda Extension
   --allow-boto3-secret-fallback
 ```
 
+验证：
+
+```bash
+aws s3 cp ./sample.csv "s3://$S3_BUCKET/$S3_PREFIX/sample.csv"
+aws logs tail "/aws/lambda/<function-name>" --region "$AWS_REGION" --since 10m
+```
+
+看到 `Submitted Doris S3 Load label=...` 表示函数已成功提交 Doris Load。最终入库结果以 Doris `SHOW LOAD WHERE Label = ...` 或状态检测脚本为准。
+
 ### 6.2 Alibaba Cloud
 
 Alibaba Cloud provider 使用：
@@ -233,13 +297,77 @@ OSS ObjectCreated -> Function Compute -> KMS 凭据管家 -> Doris Load -> Table
 函数 handler：
 
 ```text
-providers.aliyun.handler.handler
+aliyun_handler.handler
 ```
 
-安装依赖：
+准备本地工具：
+
+```bash
+python3 --version
+```
+
+如果使用 Serverless Devs 或阿里云 CLI 部署，请先完成对应工具的登录认证。
+
+准备参数：
+
+```bash
+export ALIBABA_CLOUD_REGION_ID=cn-hangzhou
+export SECRET_ID=prod/doris/object-event-load
+export OSS_BUCKET=<your-oss-bucket>
+export OSS_PREFIX=logs/
+export OSS_SUFFIX=.csv
+export LOAD_TASK_TABLE=object_event_load_tasks
+export ALIYUN_OTS_ENDPOINT=<your-tablestore-endpoint>
+export ALIYUN_OTS_INSTANCE_NAME=<your-tablestore-instance>
+```
+
+准备阿里云资源：
+
+1. 创建 OSS bucket，或使用已有 bucket。
+2. 创建 OSS 读取凭据，供 Doris BE 读取目标 bucket/prefix。
+3. 在 KMS 凭据管家中创建 `SECRET_ID`，内容使用第 4 节的通用 secret JSON。
+4. 创建 Tablestore 实例和任务表，主键建议为 `label`，类型为字符串。
+5. 给 Function Compute 运行角色授予读取 KMS 凭据、写入 Tablestore、写日志的最小权限。
+6. 确保 Function Compute 可以访问 Doris FE `9030`。
+
+构建函数代码包时，需要包含 `src` 目录和阿里云依赖：
 
 ```bash
 .venv/bin/python -m pip install -r requirements-aliyun.txt
+```
+
+提交到 Function Compute 的部署包中，应将 `requirements-aliyun.txt` 作为运行时依赖文件使用。如果平台要求文件名固定为 `requirements.txt`，请在打包目录中复制一份：
+
+```text
+requirements-aliyun.txt -> requirements.txt
+```
+
+部署 Function Compute 时，运行时选择 Python，handler 配置为：
+
+```text
+aliyun_handler.handler
+```
+
+函数环境变量：
+
+```text
+SECRET_ID
+LOAD_TASK_TABLE
+KEY_PREFIX
+KEY_SUFFIX
+ALIYUN_OTS_ENDPOINT
+ALIYUN_OTS_INSTANCE_NAME
+ALIBABA_CLOUD_REGION_ID
+```
+
+配置 OSS 触发器：
+
+```text
+event = ObjectCreated
+bucket = <your-oss-bucket>
+prefix = logs/
+suffix = .csv
+destination = Function Compute function
 ```
 
 主要环境变量：
@@ -267,6 +395,8 @@ ALIBABA_CLOUD_ACCESS_KEY_SECRET   # 本地运行时使用，云上建议用 RAM 
 
 - 当前 Tablestore due task 查询使用主键表扫描并在代码中过滤 `status` 和 `next_check_at`，适合 POC 或小规模任务。
 - 生产环境建议为 `status + next_check_at` 建 SearchIndex 或二级索引，再替换 `list_due_load_tasks` 查询实现。
+- OSS endpoint 建议按 Doris BE 所在网络选择公网或内网地址。
+- 上传测试文件后，检查 Function Compute 日志和 Tablestore 任务表，确认是否出现 `SUBMITTED` 任务。
 
 ### 6.3 Google Cloud
 
@@ -279,13 +409,67 @@ Cloud Storage finalized event -> Eventarc -> Cloud Run functions -> Secret Manag
 函数 handler：
 
 ```text
-providers.gcp.handler.handler
+handler
 ```
 
-安装依赖：
+准备本地工具：
+
+```bash
+gcloud --version
+python3 --version
+```
+
+准备参数：
+
+```bash
+export GOOGLE_CLOUD_PROJECT=<your-project-id>
+export GCP_REGION=us-central1
+export SECRET_ID=prod-doris-object-event-load
+export GCS_BUCKET=<your-gcs-bucket>
+export GCS_PREFIX=logs/
+export GCS_SUFFIX=.csv
+export LOAD_TASK_TABLE=object_event_load_tasks
+```
+
+准备 GCP 资源：
+
+1. 创建 Cloud Storage bucket，或使用已有 bucket。
+2. 创建 GCS HMAC key，供 Doris BE 通过 S3 兼容方式读取对象。
+3. 在 Secret Manager 中创建 `SECRET_ID`，内容使用第 4 节的通用 secret JSON。
+4. 创建 Firestore 数据库，任务 collection 使用 `LOAD_TASK_TABLE`。
+5. 给 Cloud Run functions service account 授予读取 Secret Manager、读写 Firestore、写日志的最小权限。
+6. 确保 Cloud Run functions 可以访问 Doris FE `9030`。
+
+构建函数代码包时，需要包含 `src` 目录和 GCP 依赖。GCP Python Functions 默认从 `main.py` 查找入口函数，本项目已在 `src/main.py` 暴露 `handler`。
 
 ```bash
 .venv/bin/python -m pip install -r requirements-gcp.txt
+```
+
+提交到 Cloud Run functions 的源码目录中，应将 `requirements-gcp.txt` 作为运行时依赖文件使用。如果平台要求文件名固定为 `requirements.txt`，请在打包目录中复制一份：
+
+```text
+requirements-gcp.txt -> requirements.txt
+```
+
+部署 Cloud Run functions 时：
+
+```text
+runtime = Python
+source = src
+entry point = handler
+event type = google.cloud.storage.object.v1.finalized
+bucket = <your-gcs-bucket>
+```
+
+函数环境变量：
+
+```text
+SECRET_ID
+LOAD_TASK_TABLE
+GOOGLE_CLOUD_PROJECT
+KEY_PREFIX
+KEY_SUFFIX
 ```
 
 主要环境变量：
@@ -312,6 +496,8 @@ KEY_SUFFIX                # object key suffix filter
 - Cloud Storage 对象完成事件解析为 `google.cloud.storage.object.v1.finalized`。
 - Firestore 按 `status` 和 `next_check_at` 查询待检测任务。
 - 首次运行查询时，如果 Firestore 提示需要组合索引，请按错误信息中的链接创建索引。
+- GCS endpoint 通常可配置为 `storage.googleapis.com`，并使用 HMAC access id 和 secret。
+- 上传测试文件后，检查 Cloud Run functions 日志和 Firestore collection，确认是否出现 `SUBMITTED` 任务。
 
 ## 7. 状态模型
 

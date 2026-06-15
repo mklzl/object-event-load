@@ -12,7 +12,8 @@ def parse_object_created_events(event: dict[str, Any]) -> list[ObjectCreatedEven
 
         bucket = record["s3"]["bucket"]["name"]
         key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
-        object_identity = record["s3"]["object"].get("eTag", "") or record["s3"]["object"].get("versionId", "")
+        obj = record["s3"]["object"]
+        object_identity = obj.get("versionId", "") or obj.get("sequencer", "") or obj.get("eTag", "")
         parsed.append(
             ObjectCreatedEvent(
                 provider="aws",

@@ -168,14 +168,12 @@ def update_load_task_status(
         update_expr.append("#load_state = :load_state")
         names["#load_state"] = "load_state"
         values[":load_state"] = load_state
-    if last_error is not None:
-        update_expr.append("#last_error = :last_error")
-        names["#last_error"] = "last_error"
-        values[":last_error"] = truncate(last_error)
-    if tracking_url is not None:
-        update_expr.append("#tracking_url = :tracking_url")
-        names["#tracking_url"] = "tracking_url"
-        values[":tracking_url"] = truncate(tracking_url, max_len=2048)
+    update_expr.append("#last_error = :last_error")
+    names["#last_error"] = "last_error"
+    values[":last_error"] = truncate(last_error or "")
+    update_expr.append("#tracking_url = :tracking_url")
+    names["#tracking_url"] = "tracking_url"
+    values[":tracking_url"] = truncate(tracking_url or "", max_len=2048)
     if next_check_at is not None:
         update_expr.append("#next_check_at = :next_check_at")
         names["#next_check_at"] = "next_check_at"

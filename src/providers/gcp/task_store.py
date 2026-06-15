@@ -95,13 +95,11 @@ def update_load_task_status(
         "updated_at": now_iso(),
         "checked_at": now_iso(),
         "next_check_at": next_check_at if next_check_at is not None else TERMINAL_NEXT_CHECK_AT,
+        "last_error": truncate(last_error or ""),
+        "tracking_url": truncate(tracking_url or "", max_len=2048),
     }
     if load_state is not None:
         attrs["load_state"] = load_state
-    if last_error is not None:
-        attrs["last_error"] = truncate(last_error)
-    if tracking_url is not None:
-        attrs["tracking_url"] = truncate(tracking_url, max_len=2048)
 
     put_task_doc(store, label, attrs, increment_field="check_attempts")
 
@@ -137,12 +135,14 @@ class FirestoreTaskStore:
     def query_due_tasks(self, status: str, now: int, limit: int) -> list[dict[str, Any]]:
         if limit <= 0:
             return []
-        query = (
-            self.collection.where("status", "==", status)
-            .where("next_check_at", "<=", now)
-            .order_by("next_check_at")
-            .limit(limit)
-        )
+        query = self.collection
+        try:
+            status_filter = self.firestore.FieldFilter("status", "==", status)
+            next_check_filter = self.firestore.FieldFilter("next_check_at", "<=", now)
+            query = query.where(filter=status_filter).where(filter=next_check_filter)
+        except (AttributeError, TypeError):
+            query = query.where("status", "==", status).where("next_check_at", "<=", now)
+        query = query.order_by("next_check_at").limit(limit)
         rows = []
         for snapshot in query.stream():
             row = snapshot.to_dict() or {}
